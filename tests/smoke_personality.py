@@ -3,6 +3,7 @@
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
@@ -47,7 +48,10 @@ def main() -> None:
             answered.raise_for_status()
             question = answered.json()["data"]["question"]
 
-        submitted = client.post(f"/api/v1/personality-tests/worker/attempts/{attempt_no}/submit")
+        # This smoke test borrows a real account and only verifies personality.
+        # Task creation is exercised against a disposable database in smoke_mini_profile.py.
+        with patch("app.services.personality.record_task_event"):
+            submitted = client.post(f"/api/v1/personality-tests/worker/attempts/{attempt_no}/submit")
         submitted.raise_for_status()
         report = submitted.json()["data"]
         assert report["result"]["title"]

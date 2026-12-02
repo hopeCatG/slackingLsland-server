@@ -8,6 +8,8 @@ from app.core.response import success_response
 from app.database import get_db
 from app.models.mini_user import WxMiniUser
 from app.schemas.auth import WechatLoginRequest
+from app.services.inbox import stage_personal_message
+from app.services.mini_profile_common import beijing_now
 from app.services.wechat_auth import create_access_token, exchange_code
 
 router = APIRouter(prefix="/auth", tags=["认证"])
@@ -31,6 +33,14 @@ async def wechat_login(payload: WechatLoginRequest, request: Request, db: Sessio
     if user is None:
         user = WxMiniUser(openid=openid, unionid=unionid, nickname=nickname, avatar_url=avatar_url, last_login_at=datetime.now(), last_login_ip=client_ip, login_count=1)
         db.add(user)
+        # 注册和欢迎消息一起提交，只有首次建立账号时发送。
+        db.flush()
+        stage_personal_message(
+            db, user.id, category="welcome", dedup_key=f"welcome:{user.id}", title="欢迎来到划水补给站",
+            summary="你的划水之旅开始啦",
+            content="试试打工人格测试，或者去「我的」完成每日签到。任务奖励也会在这里提醒你。",
+            now=beijing_now().replace(microsecond=0),
+        )
     else:
         if user.status != 1:
             raise HTTPException(status_code=403, detail="该账号不可用")

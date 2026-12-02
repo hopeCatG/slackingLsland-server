@@ -8,6 +8,7 @@ from app.database import get_db
 from app.models.mini_user import WxMiniUser
 from app.models.personality import PersonalityAttempt, PersonalityReport
 from app.schemas.personality import AnswerRequest
+from app.services.mini_profile_common import begin_user_write
 from app.services.personality import (
     answer_question,
     create_attempt,
@@ -104,7 +105,10 @@ async def submit_worker_test(
     db: Session = Depends(get_db),
     user: WxMiniUser = Depends(get_current_user),
 ) -> dict:
-    attempt = get_owned_attempt(db, attempt_no, user.id)
+    user_id = user.id
+    # 串行化同一用户的报告提交与任务进度写入。
+    begin_user_write(db, user_id)
+    attempt = get_owned_attempt(db, attempt_no, user_id)
     report = submit_attempt(db, attempt)
     return success_response(data=serialize_report(report))
 
@@ -130,7 +134,9 @@ async def list_worker_reports(
 ) -> dict:
     page = max(1, page)
     page_size = min(50, max(1, page_size))
-    query = select(PersonalityReport).where(PersonalityReport.user_id == user.id).order_by(PersonalityReport.created_at.desc())
+    query = select(PersonalityReport).where(PersonalityReport.user_id == user.id).order_by(
+        PersonalityReport.created_at.desc(), PersonalityReport.id.desc(),
+    )
     items = list(db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all())
     total = db.scalar(select(func.count()).select_from(PersonalityReport).where(PersonalityReport.user_id == user.id)) or 0
     return success_response(data={"items": [serialize_report(item) for item in items], "page": page, "pageSize": page_size, "total": total})

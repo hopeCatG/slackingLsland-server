@@ -17,6 +17,8 @@ from app.models.personality import (
     PersonalityTest,
     PersonalityTestVersion,
 )
+from app.services.mini_profile_common import beijing_now
+from app.services.user_tasks import PERSONALITY_COMPLETED, record_task_event
 
 TEST_CODE = "worker_personality"
 DISCLAIMER = "仅供娱乐与自我观察，今天的你不等于永远的你。"
@@ -303,6 +305,8 @@ def submit_attempt(db: Session, attempt: PersonalityAttempt) -> PersonalityRepor
     attempt.result_profile_id = profile.id
     attempt.submitted_at = datetime.now()
     db.add(report)
+    # 报告生成与首测任务一起提交。重复提交命中函数开头的已有报告，不再累加。
+    record_task_event(db, attempt.user_id, PERSONALITY_COMPLETED, beijing_now().replace(microsecond=0))
     db.commit()
     db.refresh(report)
     return report
