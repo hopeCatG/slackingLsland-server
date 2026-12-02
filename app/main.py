@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.auth import router as auth_router
 from app.api.chat_companion import router as chat_companion_router
+from app.api.games import router as games_router
 from app.api.inbox import router as inbox_router
 from app.api.mini_profile import router as mini_profile_router
 from app.api.personality import router as personality_router
@@ -23,6 +24,7 @@ app.include_router(storage_router, prefix="/api/v1")
 app.include_router(users_router, prefix="/api/v1")
 app.include_router(mini_profile_router, prefix="/api/v1")
 app.include_router(inbox_router, prefix="/api/v1")
+app.include_router(games_router, prefix="/api/v1")
 
 
 @app.exception_handler(RequestValidationError)

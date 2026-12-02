@@ -13,7 +13,7 @@ _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 _MAX_AVATAR_BYTES = 5 * 1024 * 1024
 
 
-def _get_client(db: Session) -> tuple[CosS3Client, str, str]:
+def get_cos_client(db: Session) -> tuple[CosS3Client, str, str]:
     """从 system_config 构建腾讯云 COS 客户端。"""
     try:
         bucket = get_required_config_value(db, "TENCENT_COS_BUCKET")
@@ -40,7 +40,7 @@ async def upload_static_image(db: Session, file: UploadFile, directory: str = "u
     if len(content) > _MAX_AVATAR_BYTES:
         raise HTTPException(status_code=400, detail="头像图片不能超过 5MB")
 
-    client, bucket, domain = _get_client(db)
+    client, bucket, domain = get_cos_client(db)
     date_path = datetime.now(UTC).strftime("%Y/%m/%d")
     object_key = f"{directory}/{date_path}/{uuid4().hex}{suffix}"
     try:

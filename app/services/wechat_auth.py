@@ -34,15 +34,18 @@ async def exchange_code(db: Session, code: str) -> tuple[str, str | None]:
     return payload["openid"], payload.get("unionid")
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, *, scope: str | None = None, ttl_seconds: int = 7 * 24 * 3600) -> str:
+    """无用途标记的令牌沿用小程序登录格式，有用途标记的令牌由对应服务验证。"""
     settings = get_settings()
-    payload = {"sub": user_id, "exp": int(time.time()) + 7 * 24 * 3600}
+    payload = {"sub": user_id, "exp": int(time.time()) + ttl_seconds}
+    if scope is not None:
+        payload["scope"] = scope
     encoded = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
     signature = hmac.new(settings.token_secret.encode(), encoded.encode(), hashlib.sha256).hexdigest()
     return f"{encoded}.{signature}"
 
 
-def get_token_user_id(token: str) -> int:
+def get_token_user_id(token: str, *, scope: str | None = None) -> int:
     """验证本服务签发的访问令牌并返回用户 ID。"""
     try:
         encoded, signature = token.split(".", 1)
@@ -51,6 +54,8 @@ def get_token_user_id(token: str) -> int:
             raise ValueError("invalid signature")
         padded = encoded + "=" * (-len(encoded) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
+        if payload.get("scope") != scope:
+            raise ValueError("invalid scope")
         if int(payload["exp"]) <= int(time.time()):
             raise ValueError("expired")
         return int(payload["sub"])
