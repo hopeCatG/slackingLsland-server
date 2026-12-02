@@ -36,3 +36,15 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 - 任务定义在 `wx_task_definition`，业务事件通过 `app/services/user_tasks.py` 的 `record_task_event` 记录。任务完成时保存奖励快照，到账走 `app/services/assets.py` 的资产流水。
 - 全员公告由运营写入 `wx_inbox_message`，初始化文件末尾有发布模板。公告发布时间、失效时间和新业务表的时间字段都用北京时间。个人通知走 `app/services/inbox.py` 的 `stage_personal_message`，与对应业务一起提交。
 - 在服务端目录运行 `python tests/smoke_mini_profile.py`，可用内存数据库验证签到、领奖、历史报告和已读行为。
+
+## 小游戏
+
+新库先执行 `sql/20261202_create_game_tables.sql`。已建表的环境执行
+`sql/20261202_seed_game_2048.sql`，初始化大厅条目和官方主题。种子数据可重复执行。
+更新 Python 依赖后重启 API，接口在 `/api/v1/games`，请求与响应示例可从 FastAPI 的 `/docs` 查看。
+
+- `app/api/games.py` 定义 HTTP 接口，`app/services/games.py` 维护主题归属、通用成绩查询和 2048 字段校验。
+- `app/services/game_auth.py` 发放 90 秒一次性票据和 8 小时游戏会话。过期票据可按 `expires_at` 索引批量清理，时间使用北京时间。
+- `app/services/game_assets.py` 用 Pillow 解析实际图片，复用现有 COS 配置写入私有对象。COS 凭据需要游戏对象前缀 `game-tiles/` 的读写权限，存储桶策略需将该前缀排除在匿名读取授权之外。读图地址有效期为 1 小时，主题列表重新加载时会重新签发。
+- 新游戏复用 `game_catalog`、`game_score_record` 和会话接口，在服务层补游戏配置及专属结算校验。2048 首期保存客户端上报的个人成绩，公开排行或奖励需要增加服务端验分。
+- 在服务端目录运行 `python tests/smoke_games.py`，可用内存数据库与模拟 COS 验证票据、上传权限及成绩幂等。
