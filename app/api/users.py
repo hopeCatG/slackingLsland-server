@@ -40,4 +40,6 @@ async def update_my_profile(
     user.avatar_url = payload.avatar_url.strip()
     db.commit()
     db.refresh(user)
-    return success_response(data={"id": user.id, "nickname": user.nickname, "avatarUrl": user.avatar_url})
+    return success_response(data={
+        "id": user.id, "nickname": user.nickname, "avatarUrl": user.avatar_url, "is_admin": user.is_admin == 1,
+    })

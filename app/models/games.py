@@ -22,6 +22,7 @@ class GameCatalog(Base):
     sort: Mapped[int] = mapped_column(INTEGER(unsigned=True), server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp(), onupdate=func.current_timestamp())
+    revival: Mapped[int | None] = mapped_column(INTEGER, comment="游戏复活所需划水币")
 
 
 class GameAsset(Base):

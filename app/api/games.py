@@ -10,10 +10,10 @@ from app.api.users import get_current_user
 from app.core.response import success_response
 from app.database import get_db
 from app.models.mini_user import WxMiniUser
-from app.schemas.games import GameScoreRequest, GameThemeRequest, GameWebSessionRequest
-from app.services import games
+from app.schemas.games import DollRevivalRequest, GameRevivalRequest, GameScoreRequest, GameThemeRequest, GameWebSessionRequest
+from app.services import game_revival, games
 from app.services.game_assets import upload_game_asset
-from app.services.game_auth import exchange_web_ticket, issue_web_ticket, optional_game_user
+from app.services.game_auth import exchange_web_ticket, issue_game_session, issue_web_ticket, optional_game_user
 
 router = APIRouter(prefix="/games", tags=["小游戏"])
 Database = Annotated[Session, Depends(get_db)]
@@ -47,6 +47,12 @@ def web_session(payload: GameWebSessionRequest, db: Database, response: Response
     return success_response(exchange_web_ticket(db, payload.token))
 
 
+@router.post("/mini-session", summary="小程序登录态换取原生游戏会话")
+def mini_session(user: Annotated[WxMiniUser, Depends(get_current_user)], response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return success_response(issue_game_session(user.id))
+
+
 @router.get("", summary="游戏大厅")
 def list_catalog(db: Database) -> dict:
     return success_response({"items": games.list_games(db)})
@@ -69,6 +75,7 @@ def create_theme(code: GameCode, payload: GameThemeRequest, db: Database, user_i
 
 
 @router.patch("/{code}/themes/{theme_id}", summary="保存自定义主题修改")
+@router.put("/{code}/themes/{theme_id}", summary="保存小程序自定义主题修改")
 def update_theme(code: GameCode, theme_id: ThemeId, payload: GameThemeRequest, db: Database, user_id: GameUser) -> dict:
     return success_response(games.save_theme(db, code, user_id, payload, theme_id))
 
@@ -77,6 +84,19 @@ def update_theme(code: GameCode, theme_id: ThemeId, payload: GameThemeRequest, d
 def delete_theme(code: GameCode, theme_id: ThemeId, db: Database, user_id: GameUser) -> dict:
     games.delete_theme(db, code, user_id, theme_id)
     return success_response()
+
+
+@router.get("/{code}/revival", summary="读取游戏复活费用和当前划水币")
+def get_revival(code: GameCode, db: Database, user_id: GameUser, response: Response) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return success_response(game_revival.get_quote(db, code, user_id))
+
+
+@router.put("/{code}/revival/{run_id}", summary="消耗划水币并复活本局")
+def revive_game(
+    code: GameCode, run_id: UUID, payload: GameRevivalRequest | DollRevivalRequest, db: Database, user_id: GameUser,
+) -> dict:
+    return success_response(game_revival.revive(db, code, user_id, run_id, payload))
 
 
 @router.put("/{code}/scores/{run_id}", summary="幂等结算单局成绩")

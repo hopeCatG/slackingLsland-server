@@ -1,4 +1,4 @@
-"""隔离环境小游戏回归：验证一次性票据、主题权限和成绩幂等。"""
+"""隔离环境小游戏回归：验证票据、主题权限、成绩幂等和复活扣费。"""
 
 import hashlib
 import sys
@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.database import Base, get_db
 from app.main import app
 from app.models.games import GameAsset, GameCatalog, GameScoreRecord, GameTheme, GameWebTicket
+from app.models.mini_profile import UserAsset
 from app.models.mini_user import WxMiniUser
 from app.services.mini_profile_common import beijing_now
 from app.services.wechat_auth import create_access_token
@@ -50,6 +51,11 @@ def exercise(client: TestClient, engine) -> None:
     assert data["userId"] == "1"
     account1 = data["accessToken"]
     account2 = exchange(ticket_for(2))["accessToken"]
+    call("POST", "/games/mini-session", status=401)
+    call("POST", "/games/mini-session", account1, status=401)
+    native = call("POST", "/games/mini-session", create_access_token(1))
+    assert native["userId"] == "1" and native["expiresIn"] == data["expiresIn"]
+    assert call("GET", "/games/2048/scores", native["accessToken"])["items"] == []
     call("POST", "/games/web-session", status=401, json={"token": ticket})
     call("POST", "/games/web-ticket", account1, status=401)
     call("GET", "/games/2048/scores", create_access_token(1), status=401)
@@ -82,6 +88,8 @@ def exercise(client: TestClient, engine) -> None:
         call("DELETE", theme_path, account2, status=404)
         payload["name"] = "重新命名"
         assert call("PATCH", theme_path, account1, json=payload)["name"] == "重新命名"
+        payload["name"] = "小程序修改"
+        assert call("PUT", theme_path, native["accessToken"], json=payload)["name"] == "小程序修改"
         call("DELETE", theme_path, account1)
         assert len(call("GET", "/games/2048/themes", account1)["items"]) == 2
 
@@ -103,6 +111,72 @@ def exercise(client: TestClient, engine) -> None:
     with Session(engine) as db:
         assert len(list(db.scalars(select(GameScoreRecord)))) == 2
 
+    revival = "/games/2048/revival"
+    call("GET", revival, status=401)
+    assert call("GET", revival, account1) == {"cost": 5, "balance": "15", "canAfford": True}
+    assert call("GET", revival, account2) == {"cost": 5, "balance": "0", "canAfford": False}
+    dead_board = [2, 4, 2, 4, 4, 2, 4, 2, 2, 4, 2, 4, 4, 2, 4, 2]
+    revive_payload = {"board": dead_board, "moveCount": 30, "expectedCost": 5}
+    revive_path = revival + "/" + str(uuid4())
+    call("PUT", revive_path, account2, status=409, json=revive_payload)
+    call("PUT", revive_path, account1, status=422, json={**revive_payload, "board": [2] * 16})
+    call("PUT", revival + "/" + first_path.rsplit("/", 1)[-1], account1, status=409, json=revive_payload)
+    call("PUT", revive_path, account1, status=409, json={**revive_payload, "expectedCost": 4})
+
+    revived = call("PUT", revive_path, account1, json=revive_payload)
+    assert revived == {"board": [0, 4, 0, *dead_board[3:]], "cost": 5, "balance": "10"}
+    assert call("PUT", revive_path, account1, json=revive_payload) == revived
+
+    with Session(engine) as db:
+        db.get(GameCatalog, 1).revival = 8
+        db.commit()
+    assert call("PUT", revive_path, account1, json=revive_payload) == revived
+    # 同一局以后再次走到终盘，按新费用扣除；只有一块 2 时，第二块是最先出现的 4。
+    later_board = [8 if tile == 2 and i != 10 else tile for i, tile in enumerate(dead_board)]
+    later_payload = {"board": later_board, "moveCount": 39, "expectedCost": 8}
+    later = call("PUT", revive_path, account1, json=later_payload)
+    assert later["balance"] == "2" and [i for i, tile in enumerate(later["board"]) if not tile] == [1, 10]
+    call("PUT", revive_path, account1, status=409, json={**later_payload, "moveCount": 40})
+
+    with Session(engine) as db:
+        db.get(GameCatalog, 1).revival = None
+        assert db.get(UserAsset, 1).total_xp == 32
+        db.commit()
+    assert call("GET", revival, account1) == {"cost": None, "balance": "2", "canAfford": False}
+    assert call("PUT", revive_path, account1, json=later_payload) == later
+    ledger = call("GET", "/wallet", create_access_token(1))
+    assert ledger["balance"] == 2
+    assert len(ledger["items"]) == 2
+    assert {item["coinDelta"] for item in ledger["items"]} == {-5, -8}
+    assert all(item["description"] == "游戏：2048 复活" for item in ledger["items"])
+    assert not call("GET", "/wallet", create_access_token(2))["items"]
+
+    doll = "/games/doll_merge"
+    assert call("GET", doll + "/themes")["items"][0]["tiles"]["1"]["url"] == "./game-assets/doll_merge/plush/1.jpg"
+    custom = {"name": "我的娃娃", "tiles": {"1": "2", "10": "2"}}
+    theme = call("POST", doll + "/themes", account1, json=custom)
+    assert theme["tiles"].keys() == {"1", "10"}
+    call("POST", doll + "/themes", account1, status=422, json={**custom, "tiles": {"11": "2"}})
+    assert call("GET", doll + "/revival", account1) == {"cost": 2, "balance": "2", "canAfford": True}
+    doll_run = str(uuid4())
+    revive_doll = doll + "/revival/" + doll_run
+    dolls = [{"id": 9, "level": 1, "top": 91_000}, {"id": 10, "level": 3, "top": 102_000}, {"id": 2, "level": 5, "top": 170_000}]
+    request = {"pieces": dolls, "dropCount": 18, "expectedCost": 2}
+    call("PUT", revive_doll, account1, status=422, json=revive_payload)
+    call("PUT", revive_doll, account1, status=422, json={**request, "pieces": [dolls[0], dolls[0]]})
+    restored = call("PUT", revive_doll, account1, json=request)
+    assert restored == {"removedIds": [9, 10], "cost": 2, "balance": "0"}
+    assert call("PUT", revive_doll, account1, json={**request, "pieces": list(reversed(dolls))}) == restored
+    doll_scores = doll + "/scores"
+    doll_result = {**first, "score": 12, "result": {"maxLevel": 5, "dropCount": 18, "mergeCount": 2}}
+    call("PUT", doll_scores + "/" + doll_run, account1, status=422, json=first)
+    assert call("PUT", doll_scores + "/" + doll_run, account1, json=doll_result)["result"] == doll_result["result"]
+    assert call("GET", doll_scores, account1)["bestScore"] == 12
+    assert call("GET", "/games/2048/scores", account1)["bestScore"] == 52
+    ledger = call("GET", "/wallet", create_access_token(1))
+    assert ledger["balance"] == 0 and len(ledger["items"]) == 3
+    assert any(row["description"] == "游戏：娃娃合成屋 复活" and row["coinDelta"] == -2 for row in ledger["items"])
+
 
 def main():
     for column_type in (BIGINT, INTEGER, SMALLINT, TINYINT):
@@ -113,16 +187,27 @@ def main():
         db.connection().exec_driver_sql(
             "CREATE UNIQUE INDEX test_score_run ON game_score_record (user_id, game_id, run_id)"
         )
+        db.connection().exec_driver_sql(
+            "CREATE UNIQUE INDEX test_asset_source ON wx_user_asset_log (user_id, source_type, source_id)"
+        )
         db.add_all([WxMiniUser(id=1, openid="first"), WxMiniUser(id=2, openid="second")])
-        db.add(GameCatalog(id=1, code="2048", name="2048"))
+        db.add(GameCatalog(id=1, code="2048", name="2048", revival=5))
+        db.add(GameCatalog(id=2, code="doll_merge", name="娃娃合成屋", revival=2))
         db.flush()
+        now = beijing_now()
+        db.add(UserAsset(user_id=1, coin_balance=15, total_xp=32, created_at=now, updated_at=now))
         db.add(GameAsset(
             id=1, object_key="builtin/2048/cats/2.jpg",
             mime_type="image/jpeg", byte_size=9518, width=192, height=192,
         ))
+        db.add(GameAsset(
+            id=2, object_key="builtin/doll_merge/plush/1.jpg",
+            mime_type="image/jpeg", byte_size=8200, width=192, height=192,
+        ))
         db.add_all([
             GameTheme(game_id=1, code="classic", name="经典数字", config_json={"tiles": {}}),
             GameTheme(game_id=1, code="cats", name="猫猫", config_json={"tiles": {"2": 1}}),
+            GameTheme(game_id=2, code="plush", name="毛绒动物", config_json={"tiles": {"1": 2}}),
         ])
         db.commit()
 

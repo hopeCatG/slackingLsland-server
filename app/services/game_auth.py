@@ -1,4 +1,4 @@
-"""小程序登录态与 H5 游戏会话之间的边界。"""
+"""小程序登录态与游戏会话之间的边界。"""
 
 import hashlib
 from datetime import timedelta
@@ -16,6 +16,12 @@ from app.services.wechat_auth import create_access_token, get_token_user_id
 _TICKET_TTL_SECONDS = 90
 _SESSION_TTL_SECONDS = 8 * 60 * 60
 _GAME_SCOPE = "games"
+
+
+def issue_game_session(user_id: int) -> dict:
+    """仅为已经通过鉴权的用户签发游戏专用令牌。"""
+    access_token = create_access_token(user_id, scope=_GAME_SCOPE, ttl_seconds=_SESSION_TTL_SECONDS)
+    return {"accessToken": access_token, "userId": str(user_id), "expiresIn": _SESSION_TTL_SECONDS}
 
 
 def issue_web_ticket(db: Session, user_id: int) -> dict:
@@ -55,9 +61,9 @@ def exchange_web_ticket(db: Session, token: str) -> dict:
         db.commit()
         raise HTTPException(401, "小程序账号已失效，请重新登录")
 
-    access_token = create_access_token(user.id, scope=_GAME_SCOPE, ttl_seconds=_SESSION_TTL_SECONDS)
+    session = issue_game_session(user.id)
     db.commit()
-    return {"accessToken": access_token, "userId": str(user.id), "expiresIn": _SESSION_TTL_SECONDS}
+    return session
 
 
 def optional_game_user(db: Session, authorization: str | None) -> int | None:

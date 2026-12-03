@@ -58,5 +58,8 @@ async def wechat_login(payload: WechatLoginRequest, request: Request, db: Sessio
     return success_response(data={
         "needProfile": False,
         "accessToken": create_access_token(user.id),
-        "user": {"id": user.id, "nickname": user.nickname, "avatarUrl": user.avatar_url, "isNew": user.login_count == 1},
+        "user": {
+            "id": user.id, "nickname": user.nickname, "avatarUrl": user.avatar_url,
+            "isNew": user.login_count == 1, "is_admin": user.is_admin == 1,
+        },
     })

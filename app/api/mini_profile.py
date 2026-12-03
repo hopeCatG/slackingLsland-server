@@ -43,7 +43,7 @@ def overview(db: Session = Depends(get_db), user: WxMiniUser = Depends(get_curre
     favorites = db.scalar(select(func.count()).select_from(UserFavorite).where(UserFavorite.user_id == user.id)) or 0
     tasks = list_tasks(db, user.id, now)
     return success_response(data={
-        "user": {"id": user.id, "nickname": user.nickname, "avatarUrl": user.avatar_url},
+        "user": {"id": user.id, "nickname": user.nickname, "avatarUrl": user.avatar_url, "is_admin": user.is_admin == 1},
         "growth": growth(db, asset.total_xp if asset else 0),
         "favoriteCount": favorites, "coinBalance": asset.coin_balance if asset else 0,
         "unreadCount": unread_count(db, user.id, now),

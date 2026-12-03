@@ -18,6 +18,7 @@ class WxMiniUser(Base):
     phone: Mapped[str | None] = mapped_column(String(20), unique=True)
     country_code: Mapped[str] = mapped_column(String(10), nullable=False, server_default="+86")
     status: Mapped[int] = mapped_column(TINYINT(unsigned=True), nullable=False, server_default="1")
+    is_admin: Mapped[int | None] = mapped_column(INTEGER)
     register_source: Mapped[str] = mapped_column(String(30), nullable=False, server_default="wechat_mini")
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
     last_login_ip: Mapped[str | None] = mapped_column(String(45))

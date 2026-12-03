@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS `game_catalog` (
   `sort` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '显示顺序，越小越靠前',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `revival` INT DEFAULT NULL COMMENT '游戏复活所需划水币',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_game_catalog_code` (`code`),
   KEY `idx_game_catalog_list` (`is_enabled`, `sort`, `id`)

@@ -13,6 +13,8 @@ from app.services.mini_profile_common import beijing_now, before_cursor, begin_u
 
 # 与 h5-games 的 2048 主题编辑器、规则版本一同维护。更高等级仍可用数字显示。
 _2048_TILE_KEYS = frozenset(str(2**rank) for rank in range(1, 14))
+_DOLL_LEVEL_COUNT = 10
+_THEME_KEYS = {"2048": _2048_TILE_KEYS, "doll_merge": frozenset(str(level) for level in range(1, _DOLL_LEVEL_COUNT + 1))}
 
 
 def list_games(db: Session) -> list[dict]:
@@ -96,7 +98,7 @@ def save_theme(
     """新增或替换主题。每次传完整的方块映射，移除的图片立即从主题中解除引用。"""
     begin_user_write(db, user_id)
     game = get_game(db, code)
-    if game.code != "2048" or not payload.tiles.keys() <= _2048_TILE_KEYS:
+    if not payload.tiles.keys() <= _THEME_KEYS.get(game.code, frozenset()):
         raise HTTPException(422, "方块等级不在当前游戏的可编辑范围内")
 
     tiles = {tile: int(asset_id) for tile, asset_id in payload.tiles.items()}
@@ -145,11 +147,24 @@ def _serialize_score(record: GameScoreRecord) -> dict:
 
 
 def _validate_score(code: str, payload: GameScoreRequest) -> dict:
-    """2048 首期是个人成绩。这里校验字段与规则范围，将来的排行榜需由服务端验分。"""
-    if code != "2048" or payload.rulesVersion != 1:
+    """按游戏验证个人成绩字段。玩法规则版本由 H5 与后端一起维护。"""
+    if payload.rulesVersion != 1 or code not in _THEME_KEYS:
         raise HTTPException(422, "暂不支持该游戏规则版本")
 
     result = payload.result
+    if code == "doll_merge":
+        if result is None or result.keys() != {"maxLevel", "dropCount", "mergeCount"}:
+            raise HTTPException(422, "娃娃合成屋成绩需包含最高等级、投放次数和合成次数")
+        level, drops, merges = result["maxLevel"], result["dropCount"], result["mergeCount"]
+        if (
+            type(level) is not int or not 1 <= level <= _DOLL_LEVEL_COUNT
+            or type(drops) is not int or not 1 <= drops <= 2**32 - 1
+            or type(merges) is not int or not 0 <= merges < drops
+            or payload.score % 4 or not 4 * merges <= payload.score <= 2**_DOLL_LEVEL_COUNT * merges
+        ):
+            raise HTTPException(422, "娃娃合成屋成绩数据超出规则范围")
+        return result
+
     if result is None or result.keys() != {"maxTile", "moveCount"}:
         raise HTTPException(422, "2048 成绩需包含最大方块和有效步数")
 

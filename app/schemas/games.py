@@ -29,3 +29,24 @@ class GameScoreRequest(GamePayload):
     finishReason: FinishReason
     durationMs: int = Field(strict=True, ge=0, le=2**32 - 1)
     result: dict[str, Any] | None = Field(default=None, max_length=8)
+
+
+class GameRevivalRequest(GamePayload):
+    """本局终盘、步数及用户看到并确认的价格。实际扣费金额由服务端读取。"""
+
+    board: list[Annotated[int, Field(strict=True, ge=2, le=2**18)]] = Field(min_length=16, max_length=16)
+    moveCount: int = Field(strict=True, ge=1, le=2**32 - 1)
+    expectedCost: int = Field(strict=True, ge=1, le=2**31 - 1)
+
+
+class DollRevivalPiece(GamePayload):
+    id: int = Field(strict=True, ge=1, le=2**32 - 1)
+    level: int = Field(strict=True, ge=1, le=10)
+    # 圆形上沿的逻辑坐标乘以 1000，用整数保证保存与重试时结果一致。
+    top: int = Field(strict=True, ge=-500_000, le=500_000)
+
+
+class DollRevivalRequest(GamePayload):
+    pieces: list[DollRevivalPiece] = Field(min_length=2, max_length=256)
+    dropCount: int = Field(strict=True, ge=1, le=2**32 - 1)
+    expectedCost: int = Field(strict=True, ge=1, le=2**31 - 1)

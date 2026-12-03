@@ -122,6 +122,7 @@ def exercise(client: TestClient, engine) -> None:
         })
         again = call("POST", "/auth/wechat/login", None, json={"code": "mock"})
     assert registered["user"]["isNew"] and not again["user"]["isNew"]
+    assert registered["user"]["is_admin"] is False and again["user"]["is_admin"] is False
     assert len(call("GET", "/messages?category=welcome", owner=registered["user"]["id"])["items"]) == 1
 
     assert call("GET", "/personality-tests/worker", None)["questionCount"] == 8
@@ -166,6 +167,69 @@ def exercise(client: TestClient, engine) -> None:
         assert db.scalar(select(UserFeedback.content)) == "test"
 
 
+def exercise_admin(client: TestClient, engine) -> None:
+    with Session(engine) as db:
+        db.add_all([
+            WxMiniUser(id=101, openid="admin-fixture", nickname="管理员", avatar_url="https://example.test/admin", is_admin=1),
+            WxMiniUser(id=102, openid="wallet-fixture", nickname="测试%账号", avatar_url="https://example.test/user", is_admin=0),
+            WxMiniUser(id=103, openid="blocked-fixture", nickname="测试%停用", status=0),
+        ])
+        db.commit()
+
+    def call(method, path, token=None, code=200, **kwargs):
+        headers = {"Authorization": "Bearer " + token} if token else {}
+        response = client.request(method, "/api/v1" + path, headers=headers, **kwargs)
+        assert response.status_code == code, (method, path, response.status_code, response.text)
+        return response.json()["data"]
+
+    login_path = "/auth/wechat/login"
+    with patch("app.api.auth.exchange_code", new=AsyncMock(return_value=("admin-fixture", None))):
+        admin_login = call("POST", login_path, json={"code": "mock"})
+    with patch("app.api.auth.exchange_code", new=AsyncMock(return_value=("wallet-fixture", None))):
+        ordinary_login = call("POST", login_path, json={"code": "mock", "is_admin": True})
+    assert admin_login["user"]["is_admin"] is True and ordinary_login["user"]["is_admin"] is False
+    admin = admin_login["accessToken"]
+    ordinary = ordinary_login["accessToken"]
+
+    call("GET", "/admin/access", code=401)
+    call("GET", "/admin/users?keyword=102", ordinary, 403)
+    assert call("GET", "/admin/access", admin) == {"userId": "101"}
+    assert call("GET", "/users/me/overview", admin)["user"]["is_admin"] is True
+    expected = {"id": "102", "nickname": "测试%账号", "balance": "0"}
+    assert call("GET", "/admin/users", admin, params={"keyword": "%"}) == {"items": [expected], "hasMore": False}
+    assert call("GET", "/admin/users?keyword=102", admin)["items"] == [expected]
+
+    base = "/admin/users/102/wallet-adjustments/"
+    credit = {"delta": 12, "reason": "补发活动奖励"}
+    call("PUT", base + "wallet-credit-001", ordinary, 403, json=credit)
+    assert call("GET", "/wallet", ordinary)["balance"] == 0
+    added = call("PUT", base + "wallet-credit-001", admin, json=credit)
+    assert added == {"userId": "102", "delta": 12, "balance": "12"}
+    call("PUT", base + "wallet-credit-001", admin, 409, json={"delta": 13})
+    call("PUT", base + "wallet-debit-002", admin, 409, json={"delta": -13})
+    call("PUT", base + "wallet-zero-003", admin, 422, json={"delta": 0})
+    call("PUT", base + "wallet-fraction-004", admin, 422, json={"delta": 1.5})
+    call("PUT", "/admin/users/103/wallet-adjustments/wallet-disabled-005", admin, 404, json=credit)
+    assert call("PUT", base + "wallet-debit-002", admin, json={"delta": -4})["balance"] == "8"
+    assert call("PUT", base + "wallet-credit-001", admin, json=credit) == added
+    wallet = call("GET", "/wallet", ordinary)
+    assert wallet["balance"] == 8 and len(wallet["items"]) == 2
+    assert {row["coinDelta"] for row in wallet["items"]} == {12, -4}
+    assert all(row["sourceType"] == "admin_adjustment" and row["xpDelta"] == 0 for row in wallet["items"])
+    assert any(row["description"].endswith("：补发活动奖励") and "管理员 ID 101" in row["description"]
+               for row in wallet["items"])
+
+    profile = call("PUT", "/users/me", admin, json={"nickname": "新昵称", "avatar_url": "https://example.test/avatar"})
+    assert profile["is_admin"] is True
+    with Session(engine) as db:
+        db.get(WxMiniUser, 101).is_admin = 0
+        db.commit()
+    assert call("GET", "/users/me/overview", admin)["user"]["is_admin"] is False
+    call("GET", "/admin/access", admin, 403)
+    call("PUT", base + "wallet-revoked-006", admin, 403, json=credit)
+    assert call("GET", "/wallet", ordinary)["balance"] == 8
+
+
 def main() -> None:
     for column_type in (BIGINT, INTEGER, TINYINT):
         compiles(column_type, "sqlite")(sqlite_integer)
@@ -185,10 +249,11 @@ def main() -> None:
     try:
         with TestClient(app) as client:
             exercise(client, engine)
+            exercise_admin(client, engine)
     finally:
         app.dependency_overrides.pop(get_db, None)
         engine.dispose()
-    print("Personal center and inbox smoke test passed (SQLite).")
+    print("Personal center, inbox, and admin wallet smoke tests passed (SQLite).")
 
 
 if __name__ == "__main__":
